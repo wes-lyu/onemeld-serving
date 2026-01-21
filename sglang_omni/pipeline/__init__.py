@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 from sglang_omni.pipeline.coordinator import Coordinator
-from sglang_omni.pipeline.input_handler import (
-    AggregatedInput,
-    DirectInput,
-    InputHandler,
-)
-from sglang_omni.pipeline.stage import Stage
-from sglang_omni.pipeline.worker import Worker
+from sglang_omni.pipeline.stage.input import AggregatedInput, DirectInput, InputHandler
+from sglang_omni.pipeline.stage.runtime import Stage
+from sglang_omni.pipeline.worker.runtime import Worker
 
 __all__ = [
     "Coordinator",
