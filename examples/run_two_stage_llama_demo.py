@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Three-stage Llama 3 8B pipeline demo.
+"""Four-stage Llama 3 8B pipeline demo.
 
-Stage 1: Tokenize prompt text
-Stage 2: AR engine generate tokens
-Stage 3: Decode tokens to text
+Stage 1: Template chat messages into a prompt
+Stage 2: Tokenize prompt text
+Stage 3: AR engine generate tokens
+Stage 4: Decode tokens to text
 """
 
 from __future__ import annotations
@@ -25,13 +26,15 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-STAGE1_ENDPOINT = "tcp://127.0.0.1:17001"
-STAGE2_ENDPOINT = "tcp://127.0.0.1:17002"
-STAGE3_ENDPOINT = "tcp://127.0.0.1:17003"
+STAGE0_ENDPOINT = "tcp://127.0.0.1:17001"
+STAGE1_ENDPOINT = "tcp://127.0.0.1:17002"
+STAGE2_ENDPOINT = "tcp://127.0.0.1:17003"
+STAGE3_ENDPOINT = "tcp://127.0.0.1:17004"
 COORDINATOR_ENDPOINT = "tcp://127.0.0.1:17000"
 ABORT_ENDPOINT = "tcp://127.0.0.1:17099"
 
 ENDPOINTS = {
+    "template": STAGE0_ENDPOINT,
     "tokenize": STAGE1_ENDPOINT,
     "engine": STAGE2_ENDPOINT,
     "decode": STAGE3_ENDPOINT,
@@ -64,6 +67,71 @@ def decode_get_next(request_id: str, output: Any) -> str | None:
     return None
 
 
+def template_get_next(request_id: str, output: Any) -> str | None:
+    return "tokenize"
+
+
+def run_template_stage(model_id: str) -> None:
+    import json
+    import logging
+
+    from transformers import AutoTokenizer
+
+    from sglang_omni import Stage, Worker
+    from sglang_omni.executors import FrontendExecutor
+    from sglang_omni.proto import StagePayload
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+
+    def processor(payload: StagePayload) -> StagePayload:
+        messages = payload.request.inputs
+        if not isinstance(messages, list):
+            raise ValueError("Template stage expects a list of messages")
+        normalized = []
+        for message in messages:
+            if not isinstance(message, dict):
+                raise ValueError("Template stage expects dict messages")
+            content = message.get("content", "")
+            if not isinstance(content, str):
+                content = json.dumps(content, ensure_ascii=True)
+            normalized.append({"role": message.get("role", "user"), "content": content})
+        if not hasattr(tokenizer, "apply_chat_template"):
+            raise ValueError("Tokenizer does not support apply_chat_template")
+        if not getattr(tokenizer, "chat_template", None):
+            raise ValueError(
+                "Tokenizer chat_template is not set. "
+                "Use an instruct model or configure chat_template."
+            )
+        prompt = tokenizer.apply_chat_template(
+            normalized,
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        payload.data = {"prompt": prompt}
+        return payload
+
+    executor = FrontendExecutor(processor)
+    worker = Worker(executor, role="template")
+
+    stage = Stage(
+        name="template",
+        get_next=template_get_next,
+        recv_endpoint=STAGE0_ENDPOINT,
+        coordinator_endpoint=COORDINATOR_ENDPOINT,
+        abort_endpoint=ABORT_ENDPOINT,
+        endpoints=ENDPOINTS,
+        relay_config={"worker_id": "template_worker", "gpu_id": None},
+    )
+    stage.add_worker(worker)
+
+    asyncio.run(stage.run())
+
+
 def run_tokenize_stage(model_id: str) -> None:
     import logging
 
@@ -82,6 +150,8 @@ def run_tokenize_stage(model_id: str) -> None:
 
     def processor(payload: StagePayload) -> StagePayload:
         text = payload.request.inputs
+        if isinstance(payload.data, dict) and "prompt" in payload.data:
+            text = payload.data["prompt"]
         input_ids = tokenizer.encode(text, return_tensors="pt")[0]
         payload.data = {"input_ids": input_ids}
         return payload
@@ -220,9 +290,10 @@ async def run_coordinator(args: argparse.Namespace) -> None:
     coordinator = Coordinator(
         completion_endpoint=COORDINATOR_ENDPOINT,
         abort_endpoint=ABORT_ENDPOINT,
-        entry_stage="tokenize",
+        entry_stage="template",
     )
 
+    coordinator.register_stage("template", STAGE0_ENDPOINT)
     coordinator.register_stage("tokenize", STAGE1_ENDPOINT)
     coordinator.register_stage("engine", STAGE2_ENDPOINT)
     coordinator.register_stage("decode", STAGE3_ENDPOINT)
@@ -234,7 +305,7 @@ async def run_coordinator(args: argparse.Namespace) -> None:
         await asyncio.sleep(1.0)
 
         request = OmniRequest(
-            inputs=args.prompt,
+            inputs=[{"role": "user", "content": args.prompt}],
             params={
                 "max_new_tokens": args.max_new_tokens,
                 "temperature": args.temperature,
@@ -258,7 +329,7 @@ async def run_coordinator(args: argparse.Namespace) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Three-stage Llama 3 8B demo")
+    parser = argparse.ArgumentParser(description="Four-stage Llama 3 8B demo")
     parser.add_argument(
         "--model-id",
         default="meta-llama/Meta-Llama-3-8B",
@@ -311,11 +382,16 @@ def main() -> None:
     dtype = DTYPE_MAP[args.dtype]
 
     stage1_proc = mp.Process(
+        target=run_template_stage,
+        name="TemplateStage",
+        args=(args.model_id,),
+    )
+    stage2_proc = mp.Process(
         target=run_tokenize_stage,
         name="TokenizerStage",
         args=(args.model_id,),
     )
-    stage2_proc = mp.Process(
+    stage3_proc = mp.Process(
         target=run_engine_stage,
         name="EngineStage",
         args=(
@@ -326,7 +402,7 @@ def main() -> None:
             args.engine_relay_device,
         ),
     )
-    stage3_proc = mp.Process(
+    stage4_proc = mp.Process(
         target=run_decode_stage,
         name="DecodeStage",
         args=(args.model_id,),
@@ -335,12 +411,14 @@ def main() -> None:
     stage1_proc.start()
     stage2_proc.start()
     stage3_proc.start()
+    stage4_proc.start()
 
     logger.info(
-        "Stage processes started: tokenize=%d engine=%d decode=%d",
+        "Stage processes started: template=%d tokenize=%d engine=%d decode=%d",
         stage1_proc.pid,
         stage2_proc.pid,
         stage3_proc.pid,
+        stage4_proc.pid,
     )
 
     try:
@@ -350,6 +428,7 @@ def main() -> None:
         stage1_proc.join(timeout=2)
         stage2_proc.join(timeout=2)
         stage3_proc.join(timeout=2)
+        stage4_proc.join(timeout=2)
 
         if stage1_proc.is_alive():
             stage1_proc.terminate()
@@ -360,6 +439,9 @@ def main() -> None:
         if stage3_proc.is_alive():
             stage3_proc.terminate()
             stage3_proc.join(timeout=1)
+        if stage4_proc.is_alive():
+            stage4_proc.terminate()
+            stage4_proc.join(timeout=1)
 
 
 if __name__ == "__main__":
