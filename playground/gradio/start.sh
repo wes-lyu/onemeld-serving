@@ -41,6 +41,13 @@ if [[ ${#BACKEND_ARGS[@]} -eq 0 ]]; then
   exit 1
 fi
 
+# Check port availability before loading models (try actual bind)
+if ! python -c "import socket; s=socket.socket(); s.bind(('0.0.0.0',${BACKEND_PORT})); s.close()" 2>/dev/null; then
+  echo "WARNING: Port ${BACKEND_PORT} is already in use."
+  BACKEND_PORT=$(python -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
+  echo "Using port ${BACKEND_PORT} instead."
+fi
+
 API_BASE="http://localhost:${BACKEND_PORT}"
 
 # Clean up background server on exit
@@ -88,6 +95,21 @@ for i in $(seq 1 120); do
 done
 
 # 3. Launch the Gradio UI (foreground — Ctrl-C stops everything via trap)
+echo ""
+echo "============================================================"
+echo "  Server is ready!"
+echo "============================================================"
+echo ""
+echo "  Gradio UI:   http://localhost:${GRADIO_PORT}"
+echo "  Backend API: ${API_BASE}"
+echo ""
+echo "  To access from your local machine, run:"
+echo "    ssh -L ${GRADIO_PORT}:localhost:${GRADIO_PORT} <user>@$(hostname)"
+echo ""
+echo "  Then open http://localhost:${GRADIO_PORT} in your browser."
+echo "============================================================"
+echo ""
+
 exec "${PYTHON_BIN}" "${SCRIPT_DIR}/app.py" \
   --api-base "${API_BASE}" \
   --port "${GRADIO_PORT}" \
