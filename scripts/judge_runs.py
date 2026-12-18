@@ -22,7 +22,6 @@ from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, ConfigDict
-
 from run_cases import DEFAULT_CASES, Case, Json, load_cases
 
 JUDGE_TIMEOUT_S = 600.0
