@@ -8,7 +8,6 @@ repos:
     hooks:
     -   id: autoflake
         args: [--remove-all-unused-imports, --in-place]
-        exclude: ^\.claude/skills/
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
@@ -23,7 +22,6 @@ repos:
       - id: check-added-large-files
       - id: check-merge-conflict
       - id: check-shebang-scripts-are-executable
-        exclude: ^\.claude/skills/
       - id: detect-private-key
       - id: debug-statements
       - id: no-commit-to-branch
@@ -31,7 +29,6 @@ repos:
     rev: 5.13.2
     hooks:
       - id: isort
-        exclude: ^\.claude/skills/
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.11.10
     hooks:
@@ -44,7 +41,6 @@ repos:
     rev: 24.10.0
     hooks:
       - id: black-jupyter
-        exclude: ^\.claude/skills/
   - repo: local
     hooks:
       # Matches every new/existing file under onemeld/ and tests/. Check only. Do not pass --fix: it renames within one file and
