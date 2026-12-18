@@ -5,7 +5,7 @@ The server must run on this host with composition.trace_dir set, so this script
 can read each request's plan, trace and intermediate results:
 
     python scripts/run_cases.py --url http://127.0.0.1:8897 \\
-        --trace-dir /tmp/onemeld-trace --output results
+        --trace-dir /tmp/onemeld-trace --output results --only F1,F2,F3,F4,F6
 
 Each case directory under --output holds the request, the response, each
 returned segment, a copy of the request's trace and report.json. summary.json

@@ -56,7 +56,7 @@ def inline_images() -> list[InlineImage]:
     return images
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def speech_wav() -> bytes:
     times = np.arange(1600, dtype=np.float32) / SAMPLE_RATE
     waveform = 0.5 * np.sin(2 * np.pi * 440 * times)

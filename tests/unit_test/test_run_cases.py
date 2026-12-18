@@ -3,6 +3,7 @@
 
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from onemeld.server import create_app
 from tests.unit_test.fixtures.scripted_backends import scripted_config
+
+pytest_plugins = ["tests.unit_test.fixtures.composition"]
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "run_cases.py"
 spec = importlib.util.spec_from_file_location("run_cases", SCRIPT)
@@ -19,10 +22,18 @@ CASES = {case.id: case for case in run_cases.load_cases(run_cases.DEFAULT_CASES)
 
 
 @pytest.fixture(scope="module")
-def reports(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
+def reports(
+    tmp_path_factory: pytest.TempPathFactory, speech_wav: bytes
+) -> dict[str, dict]:
     """F4, F6, F7 and F9 against a planner that always plans two images and a comparison."""
     root = tmp_path_factory.mktemp("cases")
-    case_file = run_cases.load_cases(run_cases.DEFAULT_CASES)
+    inputs = root / "inputs"
+    inputs.mkdir()
+    for name in ("cases.json", "reference.png"):
+        shutil.copyfile(run_cases.DEFAULT_CASES.parent / name, inputs / name)
+    for case_id in ("F7", "F9"):
+        (inputs / CASES[case_id].audio).write_bytes(speech_wav)
+    case_file = run_cases.load_cases(inputs / "cases.json")
     with TestClient(create_app(scripted_config(root / "trace"))) as client:
         run_cases.run_cases(
             client,
